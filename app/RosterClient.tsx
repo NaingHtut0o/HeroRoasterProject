@@ -1,32 +1,128 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { CharacterData } from "./page";
 import Link from "next/link";
 import { Role } from "@/src/generated/enums";
 import LikeButton from "./component/LikeButton";
 import CommentSection from "./component/CommentSection";
+import { UtilityRatingStars } from "./component/UtilityRatingStars";
+import { useRouter } from "next/navigation";
+import { BulkOwnershipMode, CharacterControls } from "./component/CharacterControls";
+import { bulkUpdateOwnershipAction, toggleHeroOwnershipAction } from "./actions/ownership";
 
 export default function RosterClient({ characters, userRole, userId }: { characters: CharacterData[], userRole: Role | undefined, userId: string | undefined }) {
+  const router = useRouter();
+  // const searchParams = useSearchParams();
+
   const [selectedChar, setSelectedChar] = useState<CharacterData | null>(null);
+  const [activeMobileTab, setActiveMobileTab] = useState<"info" | "comments">("info");
+
+  // const currentSearch = searchParams.get("search") ?? "";
+  // const currentSortBy = searchParams.get("sortBy") ?? "likes";
+  // const currentSortOrder = searchParams.get("sortOrder") ?? "desc";
+
+  // const updateParams = (key: string, value: string) => {
+  //   const params = new URLSearchParams(searchParams.toString());
+  //   if (value) {
+  //     params.set(key, value);
+  //   } else {
+  //     params.delete(key);
+  //   }
+  //   router.push(`/?${params.toString()}`);
+  // };
+
+  // BULK SELECTION STATE
+  const [isManagingOwnership, setIsManagingOwnership] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [ownedIds, setOwnedIds] = useState<string[]>([]);
+  const [isSelectedOwned, setIsSelectedOwned] = useState<boolean | null>(selectedChar ? selectedChar.isOwned : false);
+  const [isPending, startTransition] = useTransition();
+
+  const toggleSelectId = (id: string) => {
+    setOwnedIds((prev) =>
+      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAll = () => {
+    setOwnedIds(characters.map((c) => c.id));
+  };
+
+  const handleDeselectAll = () => {
+    setOwnedIds([]);
+  };
+
+  const handleSaveOwnership = async (mode: BulkOwnershipMode) => {
+    setIsSaving(true);
+    try {
+      const result = await bulkUpdateOwnershipAction(ownedIds, mode);
+      if (result.success) {
+        router.refresh();
+        setIsManagingOwnership(false);
+        setOwnedIds([]);
+      } else {
+        console.error("Failed to save:", result.error);
+      }
+      // Optional: trigger router.refresh() if necessary
+    } catch (error) {
+      console.error("Failed to save ownership", error);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSingleToggleOwnership = (charId: string) => {
+    startTransition(async () => {
+      const result = await toggleHeroOwnershipAction(charId);
+      if (result.success && result.isOwned !== undefined) {
+        setIsSelectedOwned(result.isOwned);
+        router.refresh();
+      }
+    });
+  };
 
   return (
-    <main className="min-h-screen bg-gray-950 text-white p-8 font-sans">
+    <main className="min-h-screen bg-gray-950 text-white font-sans">
       <div className="max-w-6xl mx-auto">
-        <header className="mb-12 text-center">
+        {/* <header className="mb-12 text-center">
           <h1 className="text-4xl md:text-5xl font-bold mb-4 tracking-tight">Select Hero</h1>
           <p className="text-gray-400">Click a character avatar to view stats and combat profile.</p>
-        </header>
+        </header> */}
+
+        <CharacterControls
+          userId={userId}
+          totalCharactersCount={characters.length}
+          selectedCharacterIds={ownedIds}
+          isManagingOwnership={isManagingOwnership}
+          isSavingOwnership={isSaving}
+          onToggleManageOwnership={() => setIsManagingOwnership(!isManagingOwnership)}
+          onSelectAll={handleSelectAll}
+          onDeselectAll={handleDeselectAll}
+          onBulkOwnershipAction={handleSaveOwnership}
+        />
 
         {/* Circular Avatars Grid */}
-        <div className="flex flex-wrap justify-center gap-8 sm:gap-12">
-          {characters.map((char) => (
+        <div className="flex flex-wrap justify-center gap-2 sm:gap-12">
+          {characters.map((char) => {
+            const isSelected = ownedIds.includes(char.id);
+
+            return (
             <div
               key={char.id}
-              onClick={() => setSelectedChar(char)}
+              onClick={() => {
+                if (isManagingOwnership) {
+                  toggleSelectId(char.id);
+                } else {
+                  setSelectedChar(char);
+                  setIsSelectedOwned(char.isOwned);
+                }
+              }}
               className="group cursor-pointer flex flex-col items-center text-center transition-all duration-300"
             >
-              <div className="relative w-28 h-28 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 border-gray-800 group-hover:border-indigo-500 group-hover:scale-110 group-hover:shadow-[0_0_25px_rgba(99,102,241,0.4)] transition-all duration-300 bg-gray-900 mb-3 flex items-center justify-center">
+              <div className={`relative w-24 h-24 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 transition-all duration-300 bg-gray-900 mb-3 flex items-center justify-center ${
+                char.isOwned ? "border-emerald-500/80" : "border-gray-800 grayscale-[40%]"
+              } ${isManagingOwnership && isSelected ? "ring-4 ring-indigo-500 border-indigo-500 scale-105" : ""}`}>
                 <div className={`absolute inset-0 bg-gradient-to-br ${char.rarity.colorStyle} opacity-30 group-hover:opacity-60 transition-opacity`} />
                 <img 
                   src={char.imageUrl} 
@@ -35,14 +131,14 @@ export default function RosterClient({ characters, userRole, userId }: { charact
                 />
               </div>
 
-              <h2 className="text-lg font-bold text-gray-200 group-hover:text-indigo-400 transition-colors">
+              <h2 className="text-sm sm:text-base font-bold text-gray-200 group-hover:text-indigo-400 transition-colors">
                 {char.name}
               </h2>
-              <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider mt-0.5">
+              <span className="text-[10px] sm:text-xs font-semibold text-gray-400 uppercase tracking-wider mt-0.5">
                 {char.job.name} • {char.attribute.name}
               </span>
             </div>
-          ))}
+          )})}
         </div>
       </div>
 
@@ -50,7 +146,7 @@ export default function RosterClient({ characters, userRole, userId }: { charact
       {selectedChar && (
         <div 
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-in fade-in duration-200"
-          onClick={() => setSelectedChar(null)}
+          onClick={() => { setSelectedChar(null); setIsSelectedOwned(null); }}
         >
           {/* MODAL CONTAINER */}
           <div 
@@ -59,6 +155,33 @@ export default function RosterClient({ characters, userRole, userId }: { charact
           >
             {/* TOP-RIGHT ACTION BUTTONS */}
             <div className="absolute -top-4 -right-4 md:-top-5 md:-right-4 z-50 flex items-center gap-1 md:gap-2 mx-1">
+              {/* Inside Modal Content Header or Stats section: */}
+              <button
+                onClick={() => handleSingleToggleOwnership(selectedChar.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                  isSelectedOwned 
+                    ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/50 hover:bg-emerald-500/30" 
+                    : "bg-gray-800 text-gray-400 border-gray-700 hover:text-white"
+                }`}
+              >
+                {isSelectedOwned ? "✓ Owned" : "+ Mark as Owned"}
+              </button>
+              {/* MOBILE COMMENT / INFO TOGGLE BUTTON */}
+              <button
+                onClick={() => setActiveMobileTab(activeMobileTab === "info" ? "comments" : "info")}
+                title={activeMobileTab === "info" ? "Show Comments" : "Show Info"}
+                className="md:hidden w-9 h-9 flex items-center justify-center rounded-full bg-gray-800 hover:bg-gray-700 text-white transition-colors shadow-lg border-2 border-gray-900 cursor-pointer"
+              >
+                {activeMobileTab === "info" ? (
+                  <svg className="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                  </svg>
+                ) : (
+                  <svg className="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                )}
+              </button>
               {userRole === "ADMIN" && (
                 <Link
                   href={`/admin/characters/${selectedChar.id}/edit`}
@@ -71,7 +194,11 @@ export default function RosterClient({ characters, userRole, userId }: { charact
                 </Link>
               )}
               <button
-                onClick={() => setSelectedChar(null)}
+                onClick={() => {
+                  setSelectedChar(null);
+                  setIsSelectedOwned(null);
+                  setActiveMobileTab("info");
+                }}
                 title="Close"
                 className="w-9 h-9 md:w-10 md:h-10 flex items-center justify-center rounded-full bg-red-600 text-white hover:bg-red-500 transition-colors shadow-lg border-2 border-gray-900 cursor-pointer"
               >
@@ -88,10 +215,10 @@ export default function RosterClient({ characters, userRole, userId }: { charact
             </div>
 
             {/* ROW 2: CONTENT SECTION */}
-            <div className="flex-1 flex flex-col md:flex-row shrink-0 border border-gray-700/60 rounded-2xl overflow-y-auto md:shrink md:overflow-hidden">
+            <div className="flex-1 flex flex-col md:flex-row shrink-0 border border-gray-700/60 rounded-2xl overflow-hidden">
               
               {/* COLUMN 1: INFO & STATS */}
-              <div className="w-full md:w-1/2 p-6 sm:p-8 flex flex-col justify-between md:overflow-y-auto border-b md:border-b-0 md:border-r border-gray-800/80 custom-scrollbar space-y-6">
+              <div className={`w-full md:w-1/2 p-6 sm:p-8 flex-col justify-between overflow-y-auto border-b md:border-b-0 md:border-r border-gray-800/80 custom-scrollbar space-y-6 ${ activeMobileTab === "info" ? "flex" : "hidden md:flex" }`}>
                 <div className="space-y-4">
                   <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gray-800/80 text-xs font-bold uppercase tracking-wider text-gray-300 border border-gray-700/80 w-fit">
                     <span className={`bg-gradient-to-r ${selectedChar.job.colorStyle} bg-clip-text text-transparent`}>
@@ -115,6 +242,14 @@ export default function RosterClient({ characters, userRole, userId }: { charact
                     />
                   </div>
 
+                  <UtilityRatingStars
+                    characterId={selectedChar.id}
+                    initialAverage={selectedChar.averageRating ?? 0}
+                    initialTotalRatings={selectedChar.totalRatings ?? 0}
+                    initialUserRating={selectedChar.userRating ?? null}
+                    isGuest={userRole === "GUEST"}
+                  />
+
                   <div className="relative block">
                     {/* FLOATED STATS BLOCK (Floats to the right so text flows around and underneath it) */}
                     <div className="float-right ml-6 mb-4 w-37 p-3.5 bg-gray-950/70 rounded-2xl border border-gray-800/80 space-y-2">
@@ -137,7 +272,7 @@ export default function RosterClient({ characters, userRole, userId }: { charact
               </div>
 
               {/* COLUMN 2: COMMENTS */}
-              <div className="w-full md:w-1/2 p-6 sm:p-8 bg-gray-950/40 flex flex-col md:overflow-hidden">
+              <div className={`w-full md:w-1/2 p-6 sm:p-8 bg-gray-950/40 flex-col overflow-y-auto md:overflow-hidden ${activeMobileTab === "comments" ? "flex" : "hidden md:flex"}`}>
                 <CommentSection
                   characterId={selectedChar.id}
                   currentUserId={userId}

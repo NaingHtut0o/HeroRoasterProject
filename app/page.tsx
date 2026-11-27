@@ -4,16 +4,54 @@ import { getSession } from "@/lib/auth";
 import { logoutAction } from "./login/actions";
 import RosterClient from "./RosterClient";
 import Link from "next/link";
+import { Prisma } from "@/src/generated/client";
 
 // --- 1. TYPES & MOCK DATA ---
+interface PageProps {
+  searchParams: Promise<{
+    search?: string;
+    sortBy?: "likes" | "utilityRating";
+    sortOrder?: "asc" | "desc";
+    ownership?: "all" | "owned" | "unowned";
+  }>;
+}
 
-async function getCharacters() {
+async function getCharacters(searchParamsPromise: PageProps["searchParams"]) {
+  const { search, sortBy = "likes", sortOrder = "desc", ownership = "all" } = await searchParamsPromise;
   const session = await getSession();
   const startTime = performance.now();
 
   const currentUserId = session?.userId;
   // Query database directly on the server
+
+  const whereClause: Prisma.CharacterWhereInput = {};
+
+  // 1. Search Filter
+  if (search) {
+    whereClause.name = {
+      contains: search,
+    };
+  }
+
+  // 2. Ownership Filter (only applies if user is logged in)
+  if (currentUserId && ownership && ownership !== "all") {
+    if (ownership === "owned") {
+      whereClause.owners = {
+        some: { userId: currentUserId },
+      };
+    } else if (ownership === "unowned") {
+      whereClause.owners = {
+        none: { userId: currentUserId },
+      };
+    }
+  }
+
   const dbCharacters = await prisma.character.findMany({
+    where: whereClause,
+    orderBy:
+      sortBy === "utilityRating"
+        ? { averageRating: sortOrder }
+        : { likes: { _count: sortOrder } },
     include: {
       job: true,
       attribute: true,
@@ -21,18 +59,21 @@ async function getCharacters() {
       _count: {
         select: { likes: true },
       },
-      likes: currentUserId
-        ? {
+      ...(currentUserId && {
+        likes: {
           where: { userId: currentUserId },
           select: { id: true },
-        }
-        : false,
+        },
+        ratings: {
+          where: { userId: currentUserId },
+          select: { value: true },
+        },
+        owners: {
+          where: { userId: currentUserId },
+          select: { userId: true },
+        },
+      }),
     },
-    orderBy: {
-      likes: {
-        _count: 'desc'
-      }
-    }
   });
   const durationMs = Math.round(performance.now() - startTime);
 
@@ -56,13 +97,17 @@ async function getCharacters() {
       speed: char.speed ?? 50,
     },
     likeCount: char._count.likes,
-    isLiked: char.likes ? char.likes.length > 0 : false,
+    isLiked: Boolean(char.likes?.length),
+    averageRating: char.averageRating,
+    totalRatings: char.totalRatings,
+    userRating: char.ratings?.[0]?.value ?? null,
+    isOwned: Boolean(char.owners?.length),
   }));
 }
 
 export type CharacterData = Awaited<ReturnType<typeof getCharacters>>[number];
 
-export default async function RosterPage() {
+export default async function RosterPage({ searchParams }: PageProps) {
   const session = await getSession();
 
   logger.info("Fetching character roaster from database...");
@@ -72,7 +117,7 @@ export default async function RosterPage() {
   try
   {
     // Transform database fields to fit UI layout
-    characters = await getCharacters();
+    characters = await getCharacters(searchParams);
   } catch (error)
   {
     logger.error({ err: error }, "Failed to fetch character roster");

@@ -67,6 +67,9 @@ export async function addCommentAction( characterId: string, content: string)
     const trimmedContent = content.trim();
     if (!trimmedContent) 
     {
+        logger.warn(
+            "Tried blank comment"
+        );
         return { success: false, error: "Comment cannot be empty" };
     }
 
@@ -133,6 +136,9 @@ export async function editCommentAction( commentId: string, content: string)
     const trimmedContent = content.trim();
     if (!trimmedContent) 
     {
+        logger.warn(
+            "Tried blank comment"
+        );
         return { success: false, error: "Comment cannot be empty" };
     }
 
@@ -143,6 +149,9 @@ export async function editCommentAction( commentId: string, content: string)
         });
 
         if (!existingComment) {
+            logger.warn(
+                "Comment not found"
+            );
             return { success: false, error: "Comment not found" };
         }
 
@@ -224,6 +233,9 @@ export async function deleteCommentAction(commentId: string) {
         });
 
         if (!comment) {
+            logger.warn(
+                "Comment not found"
+            );
             return { success: false, error: "Comment not found" };
         }
 
